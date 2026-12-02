@@ -5,6 +5,8 @@ import { discoverGoals } from "../src/discover-goals.ts";
 import { watchGoal } from "../src/watcher.ts";
 import { acquireWatchLock } from "../src/watch-lock.ts";
 import { codexThreadUrl } from "../src/thread-link.ts";
+import { listModels, validateOptions, type ModelOption, type WatchOptions } from "../src/watch-options.ts";
+import { readFileSync, writeFileSync, renameSync } from "node:fs";
 
 type Goal = { id: string; title: string; goalStatus: string; tokensUsed: number | null };
 type UsageWindow = { usedPercent: number; windowDurationMins: number; resetsAt: number };
@@ -16,18 +18,29 @@ let refreshing = false;
 let connected = false;
 let error = "";
 let scanCount = 0;
+let models: ModelOption[]=[];
+let modelError="";
+let preferences: Record<string,WatchOptions>={};
 let goals: Goal[] = [];
 let usage: UsageWindow[] = [];
 let checkedAt: number | null = null;
 let activity: { time: number; message: string }[] = [];
-let active: { id: string; abort: AbortController; rpc: Rpc; done: Promise<void>; message: string } | null = null;
+let active: { id: string; abort: AbortController; rpc: Rpc; done: Promise<void>; message: string; options:WatchOptions } | null = null;
 let reading: Rpc | null = null;
 let refreshTask: Promise<void> | null = null;
 let timer: ReturnType<typeof setInterval> | undefined;
 
+function preferencePath(){return join(app.getPath("userData"),"goal-preferences.json");}
+function loadPreferences(){
+  try{const raw=JSON.parse(readFileSync(preferencePath(),"utf8"));for(const [id,value] of Object.entries(raw)){try{codexThreadUrl(id);preferences[id]=validateOptions(value);}catch{/* Ignore invalid entry. */}}}catch{/* Missing preferences never arm a watcher. */}
+}
+function savePreference(id:string,options:WatchOptions){
+  const next={...preferences,[id]:options},path=preferencePath();
+  writeFileSync(path+".tmp",JSON.stringify(next,null,2),{mode:0o600});renameSync(path+".tmp",path);preferences=next;
+}
 function snapshot() {
-  return { connected, refreshing, error, scanCount, goals, usage, checkedAt, activity,
-    watcher: active ? { id: active.id, message: active.message } : null };
+  return { connected, refreshing, error, scanCount, goals, usage, checkedAt, activity, models, modelError, preferences,
+    watcher: active ? { id: active.id, message: active.message, options:active.options } : null };
 }
 function publish() {
   if (win && !win.isDestroyed()) win.webContents.send("toolkit:update", snapshot());
@@ -56,6 +69,9 @@ function refresh(full: boolean): Promise<void> {
       if (!usage.length) throw new Error("No usage windows returned.");
       connected = true; error = ""; checkedAt = Date.now(); publish();
       if (full) {
+        try{models=await listModels((method,params)=>client!.call(method,params));modelError="";}
+        catch(err){models=[];modelError=describe(err);}
+        publish();
         const result = await discoverGoals((method, params) => client!.call(method, params));
         goals = result.rows; scanCount = result.scanned;
         log("Scanned " + scanCount + " sessions; found " + goals.length + " goals.");
@@ -77,22 +93,24 @@ function refresh(full: boolean): Promise<void> {
   })();
   return refreshTask;
 }
-async function start(id: string) {
+async function start(id: string,input:unknown) {
+  const options=validateOptions(input,models);
   if (quitting || !win || active || refreshing || !connected) throw new Error("A watcher is running, or data is unavailable.");
   const row = goals.find(g => g.id === id);
   if (!row || !["active", "usageLimited"].includes(row.goalStatus)) throw new Error("Goal is not eligible.");
   // The trusted local renderer shows the explicit in-app confirmation before invoking this action.
   const release = acquireWatchLock();
+  try{savePreference(id,options);}catch(err){release();throw err;}
   let rpc: Rpc;
   try { rpc = new Rpc(); } catch (err) { release(); throw err; }
-  const run = { id, abort: new AbortController(), rpc, done: Promise.resolve(), message: "Connecting…" };
+  const run = { id, abort: new AbortController(), rpc, done: Promise.resolve(), message: "Connecting…", options };
   active = run;
   run.done = (async () => {
     try {
       await rpc.init();
       await watchGoal(rpc, id, true, run.abort.signal, message => {
         run.message = message; log(message);
-      });
+      },options);
     } catch (err) {
       if (!run.abort.signal.aborted) log("Watcher stopped: " + describe(err));
     } finally {
@@ -179,9 +197,9 @@ else {
   void app.whenReady().then(() => {
     ipcMain.handle("toolkit:snapshot", e => { requireWindow(e); return snapshot(); });
     ipcMain.handle("toolkit:refresh", async e => { requireWindow(e); await refresh(true); return snapshot(); });
-    ipcMain.handle("toolkit:start", async (e, id: unknown) => {
+    ipcMain.handle("toolkit:start", async (e, id: unknown, options:unknown) => {
       requireWindow(e); if (typeof id !== "string" || !/^[a-f0-9-]{36}$/i.test(id)) throw new Error("Invalid goal ID");
-      return start(id);
+      return start(id,options);
     });
     ipcMain.handle("toolkit:stop", async e => { requireWindow(e); return stop(); });
     ipcMain.handle("toolkit:open-goal", async (e, id: unknown) => {
@@ -192,6 +210,7 @@ else {
       requireWindow(e); clipboard.writeText(knownThreadUrl(id));
     });
     ipcMain.handle("toolkit:quit", e => { requireWindow(e); app.quit(); });
+    loadPreferences();
     createWindow();
     tray = new Tray(toolkitIcon(20, false));
     tray.setToolTip("Codex Toolkit");

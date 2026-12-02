@@ -1,0 +1,8 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {defaults,validateOptions,listModels,capReached,resumeLimitReached} from "../src/watch-options.ts";
+const usage=(usedPercent:number)=>({rateLimits:{limitId:"codex",secondary:{windowDurationMins:10080,usedPercent}}});
+test("weekly cap uses actual account percentage",()=>{const o={...defaults,mode:"weekly" as const,weeklyCap:80};assert.equal(capReached(o,usage(79)),false);assert.equal(capReached(o,usage(80)),true);assert.throws(()=>capReached(o,{}),/Weekly usage/);});
+test("resume counts",()=>{assert.equal(resumeLimitReached({...defaults,mode:"once"},0),false);assert.equal(resumeLimitReached({...defaults,mode:"once"},1),true);assert.equal(resumeLimitReached({...defaults,mode:"cycles",maxResumes:3},2),false);assert.equal(resumeLimitReached({...defaults,mode:"cycles",maxResumes:3},3),true);assert.equal(resumeLimitReached(defaults,100),false);});
+test("rejects unsupported options",()=>{const models=[{model:"test",title:"Test",efforts:["high"],defaultEffort:"high"}];assert.equal(validateOptions({...defaults,model:"test",effort:"high"},models).effort,"high");for(const v of [{...defaults,weeklyCap:101},{...defaults,maxResumes:0},{...defaults,model:"test",effort:"low"},{...defaults,effort:"high"}])assert.throws(()=>validateOptions(v,models));});
+test("model catalog uses advertised effort",async()=>{const m={id:"preset",model:"test",displayName:"Test",supportedReasoningEfforts:[{reasoningEffort:"high"}],defaultReasoningEffort:"high"};assert.deepEqual(await listModels(async()=>({data:[m,{...m,model:"hidden",hidden:true}],nextCursor:null})),[{model:"test",title:"Test",efforts:["high"],defaultEffort:"high"}]);});

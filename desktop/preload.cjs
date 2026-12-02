@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("toolkit", {
   snapshot: () => ipcRenderer.invoke("toolkit:snapshot"),
   refresh: () => ipcRenderer.invoke("toolkit:refresh"),
-  start: (id) => ipcRenderer.invoke("toolkit:start", id),
+  start: (id, options) => ipcRenderer.invoke("toolkit:start", id, options),
   stop: () => ipcRenderer.invoke("toolkit:stop"),
   openGoal: (id) => ipcRenderer.invoke("toolkit:open-goal", id),
   copyGoalLink: (id) => ipcRenderer.invoke("toolkit:copy-goal-link", id),
