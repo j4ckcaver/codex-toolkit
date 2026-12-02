@@ -1,2 +1,98 @@
-# codex-toolkit
-An extensible toolkit for Codex automation, session management, and developer workflows.
+# Codex Toolkit
+
+**A little more control over your Codex workflows.**
+
+![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)
+![Status: Early development](https://img.shields.io/badge/status-early%20development-lightgrey)
+
+Codex Toolkit is an independent, open-source desktop utility for extending the Codex developer experience. The goal is to make long-running tasks easier to monitor and manage without introducing another complicated workspace.
+
+> **Project status:** Early development. The interactive UI prototype is available; the Codex integration and desktop application are not implemented yet.
+
+## Why?
+
+Long-running Codex goals can stop when an account reaches its usage limit. Instead of repeatedly checking when capacity becomes available, Codex Toolkit aims to monitor explicitly selected goals and resume them once the applicable limits reset.
+
+The toolkit will respect existing usage limits and approval policies. It is not a way to increase or bypass Codex quotas.
+
+## Roadmap
+
+### v0.1 — Auto Resume
+
+- [ ] Discover local Codex sessions and their goal state.
+- [ ] Show available usage windows and reset times.
+- [ ] Opt in to monitoring individual goals.
+- [ ] Resume the original session only after a confirmed quota reset.
+- [ ] Repeat when another usage limit is reached.
+- [ ] Stop monitoring completed, cleared, manually paused or unselected goals.
+- [ ] Prevent concurrent duplicate turns and preserve approval requirements.
+- [ ] Persist monitoring preferences locally and recover safely after restart.
+- [ ] Provide a compact desktop window, tray controls and activity history.
+- [ ] Validate compatibility on macOS and Windows.
+
+### Beyond v0.1
+
+Session management, usage insights, notifications and additional workflow utilities may be added as separate modules. The core should remain independent of the desktop UI.
+
+## Design
+
+The interface is intended to feel like a small system utility, not a second IDE. Open it from the menu bar or system tray, check usage, enable monitoring for a task, and get back to work.
+
+An interactive, dependency-free [UI prototype](design/preview.html) is available in this repository. It uses fictional data and does not connect to Codex.
+
+To try the prototype, clone the repository and open `design/preview.html` in a browser.
+
+```sh
+git clone https://github.com/j4ckcaver/codex-toolkit.git
+cd codex-toolkit
+```
+
+## Proposed architecture
+
+- **Desktop:** Electron, React, TypeScript and Vite.
+- **Core:** A UI-independent Node.js/TypeScript service.
+- **Integration:** The official Codex App Server protocol, with version-aware capability detection.
+- **Storage:** Local preferences and bounded activity logs; no hosted database.
+- **Distribution:** Windows and macOS installers initially, with Linux considered later.
+
+```text
+Electron renderer
+    |
+    | Typed, restricted IPC
+    v
+Electron main process
+    |
+    v
+Toolkit core
+    |-- Session discovery
+    |-- Usage monitoring
+    |-- Resume scheduler
+    |-- Local state
+    |
+    v
+Codex App Server
+```
+
+The scheduler will wait for a reported reset time, refresh usage and goal state, and resume only an eligible, user-selected session. It must stop on manual pause, completion, approval requirements, incompatible protocol versions or unresolved session ownership. Unknown errors must not trigger unlimited retries.
+
+Actual protocol support and compatibility with sessions opened in Codex Desktop must be verified before shipping automatic execution. Closing the utility window may leave the tray process running; quitting the application stops monitoring. The machine must be awake for local scheduling to run.
+
+## Privacy and safety
+
+The project is designed to operate locally. It should not collect conversation contents, copy authentication tokens, send telemetry, or change sandbox and approval settings. Automatic actions must be explicit, reversible at the monitoring level, and visible in the local activity log.
+
+## Contributing
+
+Ideas, bug reports and pull requests are welcome. During early development, please open an [issue](https://github.com/j4ckcaver/codex-toolkit/issues) to discuss substantial features or architecture changes.
+
+## References
+
+- [Codex](https://developers.openai.com/codex/)
+- [Codex Goals](https://developers.openai.com/cookbook/examples/codex/using_goals_in_codex)
+- [Electron](https://www.electronjs.org/)
+
+## License
+
+Released under the [MIT License](LICENSE).
+
+Codex Toolkit is a community project and is not affiliated with, endorsed by, or maintained by OpenAI.
