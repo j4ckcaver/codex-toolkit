@@ -2,20 +2,23 @@ import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 import {defaults,type WatchOptions,type ModelOption} from "../src/watch-options.ts";
+import {initialWatchOptions,type CurrentModel} from "../src/current-model.ts";
+import type {Theme} from "../src/theme.ts";
 
 type Goal = { id: string; title: string; goalStatus: string; tokensUsed: number | null };
 type Usage = { usedPercent: number; windowDurationMins: number; resetsAt: number };
 type Snapshot = { connected: boolean; refreshing: boolean; error: string; scanCount: number; goals: Goal[];
   usage: Usage[]; checkedAt: number | null; activity: { time: number; message: string }[];
-  models:ModelOption[]; modelError:string; preferences:Record<string,WatchOptions>;
+  models:ModelOption[]; modelError:string; preferences:Record<string,WatchOptions>;theme:Theme;
   watcher: { id: string; message: string; options:WatchOptions } | null };
 declare global { interface Window { toolkit: {
   snapshot(): Promise<Snapshot>; refresh(): Promise<Snapshot>; start(id: string,options:WatchOptions): Promise<Snapshot>; stop(): Promise<Snapshot>;
+  setTheme(theme:Theme):Promise<Snapshot>;openSettings(id:string):Promise<void>;settingsContext():Promise<{goal:Goal;current:CurrentModel;state:Snapshot}>;closeSettings():Promise<void>;
   openGoal(id: string): Promise<void>; copyGoalLink(id: string): Promise<void>; quit(): Promise<void>;
   onConfirm(cb: (kind: "stop" | "quit") => void): () => void;
   subscribe(cb: (s: Snapshot) => void): () => void;
 } } }
-const initial: Snapshot = { connected:false, refreshing:true, error:"",scanCount:0,goals:[],usage:[],checkedAt:null,activity:[],models:[],modelError:"",preferences:{},watcher:null };
+const initial: Snapshot = { connected:false, refreshing:true, error:"",scanCount:0,goals:[],usage:[],checkedAt:null,activity:[],models:[],modelError:"",preferences:{},theme:"system",watcher:null };
 const names: Record<string,string> = { active:"Active", usageLimited:"Usage limited", blocked:"Blocked", paused:"Paused", budgetLimited:"Budget limited", complete:"Completed" };
 const fmt = new Intl.NumberFormat(undefined, { notation:"compact", maximumFractionDigits:1 });
 const time = (ms: number) => new Date(ms).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
@@ -32,11 +35,11 @@ function Icon({kind}:{kind:"refresh"|"terminal"|"chevron"}) {
   </svg>;
 }
 type Confirmation = { kind: "start"; goal: Goal } | { kind: "stop" | "quit" };
-function ConfirmDialog({value,state,onCancel,onConfirm}:{value:Confirmation;state:Snapshot;onCancel:()=>void;onConfirm:(options:WatchOptions)=>void}){
-  const [options,setOptions]=useState<WatchOptions>(()=>value.kind==="start"?{...defaults,...state.preferences[value.goal.id]}:{...defaults});
+function ConfirmDialog({value,state,current,standalone=false,pending=false,error="",onCancel,onConfirm}:{value:Confirmation;state:Snapshot;current?:CurrentModel;standalone?:boolean;pending?:boolean;error?:string;onCancel:()=>void;onConfirm:(options:WatchOptions)=>void}){
+  const [options,setOptions]=useState<WatchOptions>(()=>value.kind==="start"?initialWatchOptions(current??{model:null,effort:null},state.preferences[value.goal.id],state.models):{...defaults});
   const model=state.models.find(m=>m.model===options.model);
   const weekly=state.usage.find(w=>w.windowDurationMins===10080)?.usedPercent;
-  const valid=(!options.model||!!model&&model.efforts.includes(options.effort))&&(options.mode!=="weekly"||weekly!==undefined&&options.weeklyCap>weekly&&options.weeklyCap<=100)&&(options.mode!=="cycles"||Number.isInteger(options.maxResumes)&&options.maxResumes>=1&&options.maxResumes<=100);
+  const valid=(!!model&&model.efforts.includes(options.effort))&&(options.mode!=="weekly"||weekly!==undefined&&options.weeklyCap>weekly&&options.weeklyCap<=100)&&(options.mode!=="cycles"||Number.isInteger(options.maxResumes)&&options.maxResumes>=1&&options.maxResumes<=100);
   function changeModel(value:string){const m=state.models.find(m=>m.model===value);setOptions(o=>({...o,model:value,effort:m?.defaultEffort??""}));}
 
   const ref=useRef<HTMLDialogElement>(null);
@@ -44,28 +47,30 @@ function ConfirmDialog({value,state,onCancel,onConfirm}:{value:Confirmation;stat
   useEffect(()=>{
     const dialog=ref.current;
     const previous=document.activeElement as HTMLElement | null;
-    dialog?.showModal();
+    if(!standalone)dialog?.showModal();
     cancel.current?.focus();
     return ()=>{ if(dialog?.open) dialog.close(); if(previous?.isConnected) previous.focus(); };
   },[]);
   const start=value.kind==="start";
   const title=start?"Auto resume settings":value.kind==="quit"?"Quit Codex Toolkit?":"Stop monitoring?";
-  return <dialog ref={ref} className="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-description" onCancel={e=>{e.preventDefault();onCancel();}}>
+  return <dialog ref={ref} open={standalone?true:undefined} className={"confirm-dialog"+(standalone?" standalone-dialog":"")} aria-labelledby="confirm-title" aria-describedby="confirm-description" onCancel={e=>{e.preventDefault();onCancel();}}>
     <div className="dialog-icon"><img src="./logo.svg" alt="" width="34" height="34"/></div>
     <h2 id="confirm-title">{title}</h2>
     {value.kind==="start"&&<p className="confirm-goal">{value.goal.title}</p>}
     <p id="confirm-description">{start?"This goal may resume automatically after a confirmed usage reset. Stop any existing CLI watcher first and keep your computer awake.": "Monitoring will stop. If Toolkit is running a turn, stopping it may interrupt that turn."}</p>
     {start&&<div className="watch-settings">
-      <label className="setting">Model<select value={options.model} onChange={e=>changeModel(e.target.value)}><option value="">Keep current model &amp; reasoning</option>{options.model&&!model&&<option value={options.model}>Unavailable: {options.model}</option>}{state.models.map(m=><option key={m.model} value={m.model}>{m.title}</option>)}</select></label>
-      {state.modelError&&<p className="sub">Model list unavailable. Keep the current model.</p>}
-      {model&&<label className="setting">Reasoning effort<select value={options.effort} onChange={e=>setOptions(o=>({...o,effort:e.target.value}))}>{model.efforts.map(e=><option key={e} value={e}>{e==="xhigh"?"Extra high":e.charAt(0).toUpperCase()+e.slice(1)}{e===model.defaultEffort?" (default)":""}</option>)}</select></label>}
+      <label className="setting">Model<select value={options.model} onChange={e=>changeModel(e.target.value)}><option value="" disabled>Select a model</option>{options.model&&!model&&<option value={options.model}>Unavailable: {options.model}</option>}{state.models.map(m=><option key={m.model} value={m.model}>{m.title}</option>)}</select></label>
+      {state.modelError&&<p className="sub">Model list unavailable. Close and refresh to try again.</p>}
+      {!current?.model&&<p className="sub">Current model could not be read. Select a model explicitly.</p>}
+      {model&&<label className="setting">Reasoning effort<select value={options.effort} onChange={e=>setOptions(o=>({...o,effort:e.target.value}))}><option value="" disabled>Select reasoning effort</option>{model.efforts.map(e=><option key={e} value={e}>{e==="xhigh"?"Extra high":e.charAt(0).toUpperCase()+e.slice(1)}{e===model.defaultEffort?" (default)":""}</option>)}</select></label>}
       <label className="setting">Continue until<select value={options.mode} onChange={e=>setOptions(o=>({...o,mode:e.target.value as WatchOptions["mode"],maxResumes:Number.isFinite(o.maxResumes)?o.maxResumes:3}))}><option value="complete">Goal is completed</option><option value="once">Resume once</option><option value="cycles">Maximum resume count</option><option value="weekly">Weekly usage limit</option></select></label>
       {options.mode==="cycles"&&<label className="setting">Maximum automatic resumes<input type="number" min="1" max="100" value={Number.isNaN(options.maxResumes)?"":options.maxResumes} onChange={e=>setOptions(o=>({...o,maxResumes:e.target.valueAsNumber}))}/></label>}
       {options.mode==="weekly"&&<div className="cap-setting"><label className="setting">Weekly usage cap <span className="cap-value">{options.weeklyCap}%</span><input type="range" min="1" max="100" step="1" value={options.weeklyCap} onChange={e=>setOptions(o=>({...o,weeklyCap:Number(e.target.value)}))}/></label><div className="line sub"><span>Current: {weekly===undefined?"Unknown":weekly+"%"}</span><span>Reserved: {100-options.weeklyCap}%</span></div><p className="sub">Approximate account-wide cap. Pauses new turns for Toolkit-started goals; current turn may finish.</p>{(weekly===undefined||options.weeklyCap<=weekly)&&<p className="error">Choose a cap above current weekly usage.</p>}</div>}
       {options.mode==="once"&&<p className="sub">Resume once; let that run finish or reach another limit.</p>}
       {options.mode==="cycles"&&<p className="sub">The final resumed run can finish normally.</p>}
     </div>}
-    <div className="dialog-actions"><button ref={cancel} className="secondary-button" onClick={onCancel}>Cancel</button><button className={"primary-button "+(!start?"danger-button":"")} disabled={start&&!valid} onClick={()=>onConfirm(options)}>{start?"Enable auto resume":value.kind==="quit"?"Quit":"Stop monitoring"}</button></div>
+    {error&&<p className="error" role="alert">{error}</p>}
+    <div className="dialog-actions"><button ref={cancel} className="secondary-button" disabled={pending} onClick={onCancel}>Cancel</button><button className={"primary-button "+(!start?"danger-button":"")} disabled={pending||(start&&!valid)} onClick={()=>onConfirm(options)}>{start?"Enable auto resume":value.kind==="quit"?"Quit":"Stop monitoring"}</button></div>
   </dialog>;
 }
 function App() {
@@ -91,6 +96,7 @@ function App() {
     try { await window.toolkit.copyGoalLink(id);setNotice("Goal link copied.");setFailedLink(null); }
     catch(e) { setNotice(e instanceof Error?e.message:String(e)); }
   }
+  async function showSettings(id:string){setActionError("");try{await window.toolkit.openSettings(id);}catch(e){setActionError(String(e));}}
   function confirmAction(options:WatchOptions) {
     if(!confirmation)return;
     const selected=confirmation;setConfirmation(null);
@@ -99,7 +105,7 @@ function App() {
   }
   const sorted=[...s.goals].sort((a,b)=>Number(b.goalStatus==="usageLimited")-Number(a.goalStatus==="usageLimited"));
   return <main className="app">
-    <header><div className="brand"><img className="mark" src="./logo.svg" alt="" width="36" height="36"/><div><h1>Codex Toolkit</h1><div className="connection"><span className={"dot "+(s.connected?"green":"")}/>{s.connected?"Connected":s.refreshing?"Connecting":"Disconnected"}</div></div></div><button className="icon-button" title="Refresh all goals" aria-label="Refresh all goals" disabled={s.refreshing||busy} onClick={()=>void act(()=>window.toolkit.refresh())}><span className={s.refreshing?"spin":""}><Icon kind="refresh"/></span></button></header>
+    <header><div className="brand"><img className="mark" src="./logo.svg" alt="" width="36" height="36"/><div><h1>Codex Toolkit</h1><div className="connection"><span className={"dot "+(s.connected?"green":"")}/>{s.connected?"Connected":s.refreshing?"Connecting":"Disconnected"}</div></div></div><div className="header-actions"><select className="theme-select" aria-label="Appearance" title="Appearance" value={s.theme} onChange={e=>void act(()=>window.toolkit.setTheme(e.target.value as Theme))}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select><button className="icon-button" title="Refresh all goals" aria-label="Refresh all goals" disabled={s.refreshing||busy} onClick={()=>void act(()=>window.toolkit.refresh())}><span className={s.refreshing?"spin":""}><Icon kind="refresh"/></span></button></div></header>
     <section className="usage"><div className="section-head"><h2>Usage</h2><span>{s.checkedAt?"Updated "+time(s.checkedAt):"Waiting for data"}</span></div>
       {s.usage.length===0?<p className="muted">No usage data yet.</p>:s.usage.map((u,i)=><div className="usage-row" key={i}>
         <div className="line"><span>{u.windowDurationMins===300?"5-hour limit":u.windowDurationMins===10080?"Weekly limit":u.windowDurationMins+" min limit"}</span><strong>{u.usedPercent}%</strong></div>
@@ -112,7 +118,7 @@ function App() {
       {s.refreshing&&!s.goals.length?<p className="empty">Scanning local sessions…</p>:!s.goals.length?<p className="empty">No persisted goals found. Refresh after creating one in Codex.</p>:sorted.map(g=>{
         const on=s.watcher?.id===g.id,eligible=["active","usageLimited"].includes(g.goalStatus);
         return <article className="goal" key={g.id}><div className="goal-content"><button className="goal-link" title={"Open "+g.title+" in Codex"} aria-label={"Open "+g.title+" in Codex"} onClick={()=>void openGoal(g.id)}><span className="goal-title">{g.title}</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg></button><div className="sub"><span className={"dot "+(g.goalStatus==="usageLimited"?"amber":g.goalStatus==="active"?"green":"")}/>{names[g.goalStatus]??g.goalStatus}{g.tokensUsed!=null?" · "+fmt.format(g.tokensUsed)+" tokens":""}</div>{on&&<><p className="watch-message">{s.watcher?.message}</p><p className="sub">{s.watcher?.options.model||"Current model"} · {s.watcher?.options.mode==="weekly"?"Weekly cap "+s.watcher.options.weeklyCap+"%":s.watcher?.options.mode==="cycles"?s.watcher.options.maxResumes+" resumes":s.watcher?.options.mode==="once"?"Resume once":"Until complete"}</p></>}</div>
-        <button role="switch" className={"switch "+(on?"on":"")} aria-checked={on} aria-label={(on?"Stop monitoring ":"Monitor ")+g.title} disabled={busy||(!on&&(!eligible||!!s.watcher||!s.connected||s.refreshing))} onClick={()=>setConfirmation(on?{kind:"stop"}:{kind:"start",goal:g})}><span/></button></article>;
+        <button role="switch" className={"switch "+(on?"on":"")} aria-checked={on} aria-label={(on?"Stop monitoring ":"Monitor ")+g.title} disabled={busy||(!on&&(!eligible||!!s.watcher||!s.connected||s.refreshing))} onClick={()=>on?setConfirmation({kind:"stop"}):void showSettings(g.id)}><span/></button></article>;
       })}
       {s.scanCount>0&&<p className="sub scan">{s.scanCount} sessions scanned · {s.goals.length} goals</p>}
       {notice&&<div className="notice" role="status"><span>{notice}</span>{failedLink&&<button className="secondary-button" onClick={()=>void copyLink(failedLink)}>Copy link</button>}<button className="notice-dismiss" aria-label="Dismiss message" onClick={()=>{setNotice("");setFailedLink(null);}}>×</button></div>}
@@ -125,4 +131,15 @@ function App() {
     <footer><span><span className="dot"/>Local utility · v0.1.0</span><span>Close to tray</span></footer>
   </main>;
 }
-createRoot(document.getElementById("root")!).render(<App/>);
+function SettingsApp(){
+  const [context,setContext]=useState<{goal:Goal;current:CurrentModel;state:Snapshot}|null>(null),[pending,setPending]=useState(false),[error,setError]=useState("");
+  useEffect(()=>{let mounted=true;window.toolkit.settingsContext().then(c=>{if(mounted)setContext(c);}).catch(e=>{if(mounted)setError(String(e));});const off=window.toolkit.subscribe(state=>setContext(c=>c?{...c,state}:c));return()=>{mounted=false;off();};},[]);
+  useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==="Escape"&&!pending)void window.toolkit.closeSettings();};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);},[pending]);
+  async function enable(options:WatchOptions){
+    if(!context||pending)return;setPending(true);setError("");
+    try{await window.toolkit.start(context.goal.id,options);}catch(e){setError(String(e));setPending(false);}
+  }
+  if(!context)return <main className="settings-loading"><h2>Auto resume settings</h2><p className={error?"error":"muted"}>{error||"Reading current model and reasoning…"}</p><button className="secondary-button" onClick={()=>void window.toolkit.closeSettings()}>Close</button></main>;
+  return <ConfirmDialog value={{kind:"start",goal:context.goal}} state={context.state} current={context.current} standalone pending={pending} error={error} onCancel={()=>void window.toolkit.closeSettings()} onConfirm={enable}/>;
+}
+createRoot(document.getElementById("root")!).render(new URLSearchParams(location.search).get("view")==="resume-settings"?<SettingsApp/>:<App/>);

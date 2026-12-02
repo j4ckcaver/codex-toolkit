@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, shell, clipboard } from "electron";
+import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, shell, clipboard, nativeTheme } from "electron";
 import { join } from "node:path";
 import { Rpc } from "../src/rpc.ts";
 import { discoverGoals } from "../src/discover-goals.ts";
@@ -7,11 +7,17 @@ import { acquireWatchLock } from "../src/watch-lock.ts";
 import { codexThreadUrl } from "../src/thread-link.ts";
 import { listModels, validateOptions, type ModelOption, type WatchOptions } from "../src/watch-options.ts";
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
+import { isTheme, type Theme } from "../src/theme.ts";
+import { readCurrentModel } from "../src/current-model.ts";
 
 type Goal = { id: string; title: string; goalStatus: string; tokensUsed: number | null };
 type UsageWindow = { usedPercent: number; windowDurationMins: number; resetsAt: number };
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
+let settingsWindow: BrowserWindow|null=null;
+let settingsGoalId:string|null=null;
+let settingsReader:Rpc|null=null;
+let theme:Theme="system";
 let quitting = false;
 let finished = false;
 let refreshing = false;
@@ -38,12 +44,26 @@ function savePreference(id:string,options:WatchOptions){
   const next={...preferences,[id]:options},path=preferencePath();
   writeFileSync(path+".tmp",JSON.stringify(next,null,2),{mode:0o600});renameSync(path+".tmp",path);preferences=next;
 }
+function loadTheme(){
+  try{const value=JSON.parse(readFileSync(join(app.getPath("userData"),"appearance.json"),"utf8")).theme;if(isTheme(value))theme=value;}catch{/* System is the default. */}
+  nativeTheme.themeSource=theme;
+}
+function setTheme(value:unknown){
+  if(!isTheme(value))throw new Error("Invalid theme.");
+  const path=join(app.getPath("userData"),"appearance.json");
+  writeFileSync(path+".tmp",JSON.stringify({theme:value}),{mode:0o600});renameSync(path+".tmp",path);
+  theme=value;nativeTheme.themeSource=value;syncWindowTheme();publish();return snapshot();
+}
+function syncWindowTheme(){
+  const color=nativeTheme.shouldUseDarkColors?"#171819":"#f9f9fa";
+  for(const w of [win,settingsWindow])if(w&&!w.isDestroyed())w.setBackgroundColor(color);
+}
 function snapshot() {
-  return { connected, refreshing, error, scanCount, goals, usage, checkedAt, activity, models, modelError, preferences,
+  return { connected, refreshing, error, scanCount, goals, usage, checkedAt, activity, models, modelError, preferences, theme,
     watcher: active ? { id: active.id, message: active.message, options:active.options } : null };
 }
 function publish() {
-  if (win && !win.isDestroyed()) win.webContents.send("toolkit:update", snapshot());
+  for(const w of [win,settingsWindow])if(w&&!w.isDestroyed())w.webContents.send("toolkit:update",snapshot());
 }
 function log(message: string) {
   activity = [{ time: Date.now(), message }, ...activity].slice(0, 100);
@@ -141,7 +161,7 @@ function showWindow() {
 function createWindow() {
   win = new BrowserWindow({
     width: 440, height: 680, minWidth: 370, minHeight: 490, show: false,
-    icon: toolkitIcon(64, true), title: "Codex Toolkit", backgroundColor: "#171819", autoHideMenuBar: true,
+    icon: toolkitIcon(64, true), title: "Codex Toolkit", backgroundColor: nativeTheme.shouldUseDarkColors?"#171819":"#f9f9fa", autoHideMenuBar: true,
     webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -150,6 +170,38 @@ function createWindow() {
   win.on("close", event => { if (!quitting) { event.preventDefault(); win?.hide(); } });
   win.once("ready-to-show", showWindow);
   void win.loadFile(join(__dirname, "index.html"));
+}
+function requireSettings(event:Electron.IpcMainInvokeEvent){
+  if(quitting||!settingsWindow||settingsWindow.isDestroyed()||event.sender!==settingsWindow.webContents||event.senderFrame!==settingsWindow.webContents.mainFrame||!settingsGoalId)throw new Error("Untrusted settings sender.");
+  return settingsGoalId;
+}
+function openSettings(id:unknown){
+  codexThreadUrl(id);
+  if(quitting||!win||active||!connected||refreshing)throw new Error("A watcher is running, or data is unavailable.");
+  const row=goals.find(g=>g.id===id);
+  if(!row||!["active","usageLimited"].includes(row.goalStatus))throw new Error("Goal is not eligible.");
+  if(settingsWindow&&!settingsWindow.isDestroyed()){settingsWindow.show();settingsWindow.focus();return;}
+  const child=new BrowserWindow({width:430,height:650,minWidth:365,minHeight:450,show:false,parent:win,modal:false,autoHideMenuBar:true,title:"Auto resume settings",icon:toolkitIcon(64,true),backgroundColor:nativeTheme.shouldUseDarkColors?"#171819":"#f9f9fa",webPreferences:{preload:join(__dirname,"preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+  settingsWindow=child;settingsGoalId=row.id;
+  child.webContents.setWindowOpenHandler(()=>({action:"deny"}));
+  child.webContents.on("will-navigate",e=>e.preventDefault());
+  child.once("ready-to-show",()=>{if(!child.isDestroyed()){child.show();child.focus();}});
+  child.on("closed",()=>{if(settingsWindow===child){settingsReader?.close();settingsWindow=null;settingsGoalId=null;}});
+  void child.loadFile(join(__dirname,"index.html"),{query:{view:"resume-settings"}}).catch(err=>{log("Settings window failed: "+describe(err));if(!child.isDestroyed())child.close();});
+}
+async function settingsContext(event:Electron.IpcMainInvokeEvent){
+  const id=requireSettings(event);
+  const row=goals.find(g=>g.id===id);
+  if(!row)throw new Error("Goal is no longer available.");
+  if(settingsReader)throw new Error("Settings are already loading.");
+  const rpc=new Rpc();settingsReader=rpc;
+  try{
+    await rpc.init();
+    const result=await rpc.call("thread/read",{threadId:id,includeTurns:false});
+    if(result?.thread?.id!==id)throw new Error("Thread metadata unavailable.");
+    const current=readCurrentModel(result.thread);
+    return {goal:row,current,state:snapshot()};
+  }finally{await rpc.closeAndWait();if(settingsReader===rpc)settingsReader=null;}
 }
 function toolkitIcon(size: number, tile: boolean) {
   // Same original terminal mark as logo.svg; rasterize for native window/tray APIs.
@@ -191,15 +243,23 @@ else {
     if (quitting) return;
     quitting = true;
     if (timer) clearInterval(timer);
-    reading?.close();
+    reading?.close();settingsReader?.close();
     void (async () => { try { await stop(); await refreshTask; } finally { finished = true; app.quit(); } })();
   });
   void app.whenReady().then(() => {
     ipcMain.handle("toolkit:snapshot", e => { requireWindow(e); return snapshot(); });
     ipcMain.handle("toolkit:refresh", async e => { requireWindow(e); await refresh(true); return snapshot(); });
-    ipcMain.handle("toolkit:start", async (e, id: unknown, options:unknown) => {
-      requireWindow(e); if (typeof id !== "string" || !/^[a-f0-9-]{36}$/i.test(id)) throw new Error("Invalid goal ID");
-      return start(id,options);
+    ipcMain.handle("toolkit:theme",(e,value:unknown)=>{requireWindow(e);return setTheme(value);});
+    ipcMain.handle("toolkit:open-settings",(e,id:unknown)=>{requireWindow(e);openSettings(id);});
+    ipcMain.handle("toolkit:settings-context",settingsContext);
+    ipcMain.handle("toolkit:close-settings",e=>{requireSettings(e);settingsWindow?.close();});
+    ipcMain.handle("toolkit:start",async(e,id:unknown,options:unknown)=>{
+      const expected=requireSettings(e);
+      if(id!==expected)throw new Error("Settings goal mismatch.");
+      const parsed=validateOptions(options,models);
+      if(!parsed.model||!parsed.effort)throw new Error("Select a model and reasoning effort.");
+      const result=await start(expected,parsed);
+      settingsWindow?.close();return result;
     });
     ipcMain.handle("toolkit:stop", async e => { requireWindow(e); return stop(); });
     ipcMain.handle("toolkit:open-goal", async (e, id: unknown) => {
@@ -210,7 +270,7 @@ else {
       requireWindow(e); clipboard.writeText(knownThreadUrl(id));
     });
     ipcMain.handle("toolkit:quit", e => { requireWindow(e); app.quit(); });
-    loadPreferences();
+    loadPreferences();loadTheme();nativeTheme.on("updated",syncWindowTheme);
     createWindow();
     tray = new Tray(toolkitIcon(20, false));
     tray.setToolTip("Codex Toolkit");

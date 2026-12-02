@@ -17,3 +17,7 @@ The desktop app uses React, Electron and esbuild rather than a separate Vite dev
 ## Goal-specific settings
 
 Choose a model and supported reasoning effort from the live catalog, or keep the existing settings. The selected settings are applied before an eligible automatic resume via thread/settings/update. An unsupported method or model stops the watcher. Modes: until completed, once, maximum resume count, or approximate weekly cap. Counts apply per monitoring run. At the cap, new resumes are blocked; only a goal activated by Toolkit is paused, allowing a current turn to finish. External active goals are not changed. Usage reporting is delayed and account-wide, so the cap is not exact. Preferences are stored per thread in Electron user data, but restart never automatically arms a watcher.
+
+## Appearance and settings window
+
+System is the default theme. The header's appearance selector can override it with Light or Dark and stores the choice locally. Auto resume settings opens in a separate owned Electron window. The selected goal's persisted model and reasoning effort are read using thread/read without loading or activating it; saved scheduling settings are reused, but the model selection defaults to the actual current thread settings. If metadata or catalog entries are missing, choose an available model and reasoning effort explicitly. Closing the window cancels without enabling monitoring. Stop/quit confirmations remain in the main window.
