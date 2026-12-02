@@ -15,7 +15,7 @@ The first three commands are read-only. The fourth is a dry run. The final watch
 
 The watcher checks once per minute, respects both 5-hour and weekly limits, and stops on unsupported/ambiguous quota, changed goal, ownership conflicts, RPC errors or required client interaction. It does not approve any tools, spend reset credits, send a new prompt, change sandbox/approval settings or retry a failed mutation. It does not use the local SQLite database directly. The local Codex process may itself perform its normal storage maintenance.
 
-If Codex cannot be found, set CODEX_BIN to the actual installed executable (not a .cmd wrapper on Windows). The toolkit uses the normal environment and local Codex configuration, including CODEX_HOME if already set. Never point it at a different user's Codex home.
+On Windows, the toolkit first honors CODEX_BIN, then checks PATH for codex.exe, then searches the local Codex Desktop installation under %LOCALAPPDATA%\\OpenAI\\Codex\\bin (including versioned directories). When multiple versioned binaries are present, it prefers the most recently modified one. If automatic discovery fails, set CODEX_BIN to the actual installed executable (not a .cmd wrapper on Windows). The toolkit uses the normal environment and local Codex configuration, including CODEX_HOME if already set. Never point it at a different user's Codex home.
 
 ## Live validation checklist
 

@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
+import { resolveCodexBinary } from "./codex-binary.ts";
 
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> };
 export class Rpc {
@@ -8,7 +9,7 @@ export class Rpc {
   private nextId = 0;
   private failed: Error | null = null;
   private closing = false;
-  constructor(binary = process.env.CODEX_BIN || "codex") {
+  constructor(binary = resolveCodexBinary()) {
     this.child = spawn(binary, ["app-server"], { stdio: "pipe", windowsHide: true });
     // Never echo server stderr or raw notifications (may contain private conversation data).
     this.child.stderr.resume();
