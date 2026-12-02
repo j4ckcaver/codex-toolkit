@@ -1,11 +1,12 @@
 import { Rpc } from "./rpc.ts";
+import { discoverGoals } from "./discover-goals.ts";
 import { quota, sameGoal, decision } from "./policy.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const [command, id, flag, ...extra] = process.argv.slice(2);
-const help = "Usage: npm run toolkit -- status | sessions | goal THREAD_ID | watch THREAD_ID [--apply]";
+const help = "Usage: npm run toolkit -- status | sessions | goals | goal THREAD_ID | watch THREAD_ID [--apply]";
 if (!command || command === "help" || command === "--help") { console.log(help); process.exit(0); }
-if (!["status","sessions","goal","watch"].includes(command) || extra.length || (["goal","watch"].includes(command) ? !id || id.startsWith("-") : !!id) || (flag && (command !== "watch" || flag !== "--apply"))) {
+if (!["status","sessions","goals","goal","watch"].includes(command) || extra.length || (["goal","watch"].includes(command) ? !id || id.startsWith("-") : !!id) || (flag && (command !== "watch" || flag !== "--apply"))) {
   console.error(help); process.exit(1);
 }
 const rpc = new Rpc();
@@ -76,6 +77,12 @@ try {
     const result = await rpc.call("thread/list", { limit: 50, sortKey: "updated_at", sourceKinds: ["cli","vscode","appServer"], currentAccountOnly: true });
     console.table(result.data.map((t: any) => ({ id: t.id, title: t.name ?? "(untitled)", status: t.status?.type, provider: t.modelProvider })));
     if (result.nextCursor) console.log("Showing first 50 sessions.");
+  } else if (command === "goals") {
+    console.log("Scanning local sessions for persisted goals (read-only)...");
+    const result = await discoverGoals((method, params) => rpc.call(method, params), stop.signal);
+    console.table(result.rows);
+    console.log(`Scanned ${result.scanned} sessions; found ${result.rows.length} goals.`);
+    if (!result.rows.length) console.log("No persisted goals returned by this account/session filter. A stopped turn is not necessarily a persisted Goal.");
   } else if (command === "goal") {
     const g = await readGoal();
     console.log(g ? JSON.stringify({ threadId: g.threadId, status: g.status, tokensUsed: g.tokensUsed, tokenBudget: g.tokenBudget, createdAt: g.createdAt, updatedAt: g.updatedAt }, null, 2) : "No goal.");

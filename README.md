@@ -43,6 +43,7 @@ git clone https://github.com/j4ckcaver/codex-toolkit.git
 cd codex-toolkit
 npm run toolkit -- status
 npm run toolkit -- sessions
+npm run toolkit -- goals
 npm run toolkit -- goal THREAD_ID
 npm run toolkit -- watch THREAD_ID
 ```

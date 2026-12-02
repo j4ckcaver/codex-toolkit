@@ -5,13 +5,14 @@
 ```sh
 npm run toolkit -- status
 npm run toolkit -- sessions
+npm run toolkit -- goals
 npm run toolkit -- goal THREAD_ID
 npm run toolkit -- watch THREAD_ID
 npm run toolkit -- watch THREAD_ID --apply
 npm test
 ```
 
-The first three commands are read-only. The fourth is a dry run. The final watch command explicitly allows the toolkit to reopen and activate a selected existing goal **only after** observing a full quota window and subsequently confirming its reset. Run one watcher per goal. Keep the terminal and computer awake. Ctrl+C stops the watcher and its child app-server; this can interrupt a goal it is running. No state persists between runs. Start monitoring before the limit resets; already-reset goals are deliberately not activated without observed exhaustion.
+The status, sessions, goals and goal commands are read-only. The goals command scans all pages returned by the existing account/session filter and lists persisted goals, including non-active ones. The watch command without --apply is a dry run. The final watch command explicitly allows the toolkit to reopen and activate a selected existing goal **only after** observing a full quota window and subsequently confirming its reset. Run one watcher per goal. Keep the terminal and computer awake. Ctrl+C stops the watcher and its child app-server; this can interrupt a goal it is running. No state persists between runs. Start monitoring before the limit resets; already-reset goals are deliberately not activated without observed exhaustion.
 
 The watcher checks once per minute, respects both 5-hour and weekly limits, and stops on unsupported/ambiguous quota, changed goal, ownership conflicts, RPC errors or required client interaction. It does not approve any tools, spend reset credits, send a new prompt, change sandbox/approval settings or retry a failed mutation. It does not use the local SQLite database directly. The local Codex process may itself perform its normal storage maintenance.
 
