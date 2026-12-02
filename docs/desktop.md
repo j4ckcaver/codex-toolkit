@@ -8,7 +8,7 @@ npm run desktop
 npm test
 ```
 
-The app opens a compact window and reads real Codex usage and persisted goals. On launch and manual refresh it scans all sessions; every minute it refreshes usage and the known goals. The app starts read-only. Use the switch and confirm the native dialog to opt in to live monitoring for one goal. Closing the window hides it to the tray; Quit stops monitoring and closes its server. Stopping can interrupt a turn started by the toolkit.
+The app opens a compact window and reads real Codex usage and persisted goals. On launch and manual refresh it scans all sessions; every minute it refreshes usage and the known goals. The app starts read-only. Use the switch and confirm the custom in-app dialog to opt in to live monitoring for one goal. Closing the window hides it to the tray; Quit stops monitoring and closes its server. Start, stop and tray quit (when monitoring) use in-app confirmation dialogs. Click a goal title to open its existing session via the documented codex://threads/<thread-id> deep link. If the OS rejects the link, the UI offers a copy-link fallback; the target app may still fail to navigate on some installations. This does not start or resume a goal. Stopping can interrupt a turn started by the toolkit.
 
 **Do not enable monitoring in the desktop app while any older CLI watcher is running.** Current versions of the CLI and Electron share an exclusive lock at ~/.codex-toolkit/live-watch.lock, but older versions do not use it. If a crash leaves a stale lock, first verify all Toolkit watchers and their app-server children have exited, then manually remove that file. Never remove a live lock.
 

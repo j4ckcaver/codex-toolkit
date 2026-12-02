@@ -1,9 +1,10 @@
-import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog } from "electron";
+import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, shell, clipboard } from "electron";
 import { join } from "node:path";
 import { Rpc } from "../src/rpc.ts";
 import { discoverGoals } from "../src/discover-goals.ts";
 import { watchGoal } from "../src/watcher.ts";
 import { acquireWatchLock } from "../src/watch-lock.ts";
+import { codexThreadUrl } from "../src/thread-link.ts";
 
 type Goal = { id: string; title: string; goalStatus: string; tokensUsed: number | null };
 type UsageWindow = { usedPercent: number; windowDurationMins: number; resetsAt: number };
@@ -80,13 +81,7 @@ async function start(id: string) {
   if (quitting || !win || active || refreshing || !connected) throw new Error("A watcher is running, or data is unavailable.");
   const row = goals.find(g => g.id === id);
   if (!row || !["active", "usageLimited"].includes(row.goalStatus)) throw new Error("Goal is not eligible.");
-  const answer = await dialog.showMessageBox(win, {
-    type: "warning", buttons: ["Cancel", "Enable auto resume"], defaultId: 0, cancelId: 0,
-    title: "Enable auto resume?", message: row.title,
-    detail: "Toolkit may activate this goal after an observed quota reset. Stop any existing CLI watcher before enabling. Keep the computer awake. Closing the window keeps monitoring; stopping or quitting may interrupt an active turn."
-  });
-  if (answer.response !== 1 || quitting) return snapshot();
-  if (active || refreshing || !connected) throw new Error("State changed; try again.");
+  // The trusted local renderer shows the explicit in-app confirmation before invoking this action.
   const release = acquireWatchLock();
   let rpc: Rpc;
   try { rpc = new Rpc(); } catch (err) { release(); throw err; }
@@ -128,7 +123,7 @@ function showWindow() {
 function createWindow() {
   win = new BrowserWindow({
     width: 440, height: 680, minWidth: 370, minHeight: 490, show: false,
-    title: "Codex Toolkit", backgroundColor: "#171819", autoHideMenuBar: true,
+    icon: toolkitIcon(64, true), title: "Codex Toolkit", backgroundColor: "#171819", autoHideMenuBar: true,
     webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -138,17 +133,34 @@ function createWindow() {
   win.once("ready-to-show", showWindow);
   void win.loadFile(join(__dirname, "index.html"));
 }
-function trayIcon() {
-  // A simple original terminal glyph, rendered locally as BGRA pixels.
-  const n = 16; const pixels = Buffer.alloc(n*n*4);
-  const point = (x: number, y: number) => {
-    const i = (y*n+x)*4; pixels[i]=pixels[i+1]=pixels[i+2]=240; pixels[i+3]=255;
+function toolkitIcon(size: number, tile: boolean) {
+  // Same original terminal mark as logo.svg; rasterize for native window/tray APIs.
+  const pixels = Buffer.alloc(size * size * 4);
+  const distance = (x: number, y: number, ax: number, ay: number, bx: number, by: number) => {
+    const dx=bx-ax, dy=by-ay;
+    const t=Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy)));
+    return Math.hypot(x-ax-t*dx,y-ay-t*dy);
   };
-  for (let i=0;i<4;i++) { point(3+i,4+i); point(6-i,8+i); }
-  for(let x=8;x<=12;x++) point(x,11);
-  const image = nativeImage.createFromBitmap(pixels, {width:n,height:n});
-  if (process.platform === "darwin") image.setTemplateImage(true);
+  for (let y=0;y<size;y++) for(let x=0;x<size;x++) {
+    const px=(x+.5)*64/size, py=(y+.5)*64/size;
+    const edge=Math.hypot(Math.max(Math.abs(px-32)-16,0),Math.max(Math.abs(py-32)-16,0));
+    const glyph=Math.min(distance(px,py,17,19,30,32),distance(px,py,30,32,17,45),distance(px,py,36,45,48,45)) < (tile?2.5:4);
+    const i=(y*size+x)*4;
+    if (tile && edge<=15) { const border=edge>13; pixels[i]=border?66:40; pixels[i+1]=border?64:38; pixels[i+2]=border?60:36; pixels[i+3]=255; }
+    if(glyph) { pixels[i]=229;pixels[i+1]=233;pixels[i+2]=228;pixels[i+3]=255; }
+  }
+  const image=nativeImage.createFromBitmap(pixels,{width:size,height:size});
+  if (!tile && process.platform==="darwin") image.setTemplateImage(true);
   return image;
+}
+function knownThreadUrl(id: unknown) {
+  const url=codexThreadUrl(id);
+  if (!goals.some(goal=>goal.id===id)) throw new Error("Goal is no longer in the list. Refresh first.");
+  return url;
+}
+function requestConfirmation(kind: "stop" | "quit") {
+  showWindow();
+  win?.webContents.send("toolkit:confirm",kind);
 }
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
@@ -172,14 +184,22 @@ else {
       return start(id);
     });
     ipcMain.handle("toolkit:stop", async e => { requireWindow(e); return stop(); });
+    ipcMain.handle("toolkit:open-goal", async (e, id: unknown) => {
+      requireWindow(e);
+      await shell.openExternal(knownThreadUrl(id));
+    });
+    ipcMain.handle("toolkit:copy-goal-link", (e, id: unknown) => {
+      requireWindow(e); clipboard.writeText(knownThreadUrl(id));
+    });
+    ipcMain.handle("toolkit:quit", e => { requireWindow(e); app.quit(); });
     createWindow();
-    tray = new Tray(trayIcon());
+    tray = new Tray(toolkitIcon(20, false));
     tray.setToolTip("Codex Toolkit");
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: "Open Codex Toolkit", click: showWindow },
-      { label: "Stop monitoring", click: () => { void stop(); } },
+      { label: "Stop monitoring", click: () => { if (active) requestConfirmation("stop"); } },
       { type: "separator" },
-      { label: "Quit", click: () => app.quit() }
+      { label: "Quit", click: () => { if (active) requestConfirmation("quit"); else app.quit(); } }
     ]));
     tray.on("click", showWindow);
     void refresh(true);

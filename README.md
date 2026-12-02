@@ -1,3 +1,5 @@
+<img src="desktop/logo.svg" width="64" alt="Codex Toolkit logo" />
+
 # Codex Toolkit
 
 **A little more control over your Codex workflows.**
@@ -43,7 +45,7 @@ npm install
 npm run desktop
 ```
 
-The app opens read-only. A native confirmation is required to monitor a goal. Do not enable a desktop watcher while an older CLI watcher is running. Closing the window hides it in the tray; quitting stops monitoring. See [desktop development](docs/desktop.md) for limitations.
+The app opens read-only. An in-app confirmation is required to monitor a goal. Do not enable a desktop watcher while an older CLI watcher is running. Click a goal title to open its existing Codex session. Closing the window hides it in the tray; quitting stops monitoring. See [desktop development](docs/desktop.md) for limitations.
 
 ## Try the CLI proof of concept
 

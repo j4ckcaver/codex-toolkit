@@ -7,5 +7,6 @@ await Promise.all([
 ]);
 await Promise.all([
   copyFile("desktop/index.html","dist/desktop/index.html"),
-  copyFile("desktop/preload.cjs","dist/desktop/preload.cjs")
+  copyFile("desktop/preload.cjs","dist/desktop/preload.cjs"),
+  copyFile("desktop/logo.svg","dist/desktop/logo.svg")
 ]);

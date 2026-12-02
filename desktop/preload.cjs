@@ -4,6 +4,14 @@ contextBridge.exposeInMainWorld("toolkit", {
   refresh: () => ipcRenderer.invoke("toolkit:refresh"),
   start: (id) => ipcRenderer.invoke("toolkit:start", id),
   stop: () => ipcRenderer.invoke("toolkit:stop"),
+  openGoal: (id) => ipcRenderer.invoke("toolkit:open-goal", id),
+  copyGoalLink: (id) => ipcRenderer.invoke("toolkit:copy-goal-link", id),
+  quit: () => ipcRenderer.invoke("toolkit:quit"),
+  onConfirm: (callback) => {
+    const listener = (_event, kind) => callback(kind);
+    ipcRenderer.on("toolkit:confirm", listener);
+    return () => ipcRenderer.removeListener("toolkit:confirm", listener);
+  },
   subscribe: (callback) => {
     const listener = (_event, data) => callback(data);
     ipcRenderer.on("toolkit:update", listener);
