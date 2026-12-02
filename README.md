@@ -45,7 +45,7 @@ npm install
 npm run desktop
 ```
 
-The app opens read-only. An in-app confirmation is required to monitor a goal. Do not enable a desktop watcher while an older CLI watcher is running. Click a goal title to open its existing Codex session. Configure the next-resume model, reasoning effort, maximum resume count or approximate weekly usage cap per goal in a separate settings window. The current thread model is selected automatically when available. System, Light and Dark appearance modes are supported. Closing the window hides it in the tray; quitting stops monitoring. See [desktop development](docs/desktop.md) for limitations.
+The app opens read-only. An in-app confirmation is required to monitor a goal. Do not enable a desktop watcher while an older CLI watcher is running. Click a goal title to open its existing Codex session. Configure the next-resume model, reasoning effort, maximum resume count or approximate weekly usage cap per goal in an in-app settings modal. The current thread model is selected automatically when available. System, Light and Dark appearance modes are supported. Closing the window hides it in the tray; quitting stops monitoring. See [desktop development](docs/desktop.md) for limitations.
 
 ## Try the CLI proof of concept
 

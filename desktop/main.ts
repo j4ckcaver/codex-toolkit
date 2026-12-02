@@ -14,8 +14,6 @@ type Goal = { id: string; title: string; goalStatus: string; tokensUsed: number 
 type UsageWindow = { usedPercent: number; windowDurationMins: number; resetsAt: number };
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
-let settingsWindow: BrowserWindow|null=null;
-let settingsGoalId:string|null=null;
 let settingsReader:Rpc|null=null;
 let theme:Theme="system";
 let quitting = false;
@@ -56,14 +54,14 @@ function setTheme(value:unknown){
 }
 function syncWindowTheme(){
   const color=nativeTheme.shouldUseDarkColors?"#171819":"#f9f9fa";
-  for(const w of [win,settingsWindow])if(w&&!w.isDestroyed())w.setBackgroundColor(color);
+  if(win&&!win.isDestroyed())win.setBackgroundColor(color);
 }
 function snapshot() {
   return { connected, refreshing, error, scanCount, goals, usage, checkedAt, activity, models, modelError, preferences, theme,
     watcher: active ? { id: active.id, message: active.message, options:active.options } : null };
 }
 function publish() {
-  for(const w of [win,settingsWindow])if(w&&!w.isDestroyed())w.webContents.send("toolkit:update",snapshot());
+  if(win&&!win.isDestroyed())win.webContents.send("toolkit:update",snapshot());
 }
 function log(message: string) {
   activity = [{ time: Date.now(), message }, ...activity].slice(0, 100);
@@ -171,36 +169,19 @@ function createWindow() {
   win.once("ready-to-show", showWindow);
   void win.loadFile(join(__dirname, "index.html"));
 }
-function requireSettings(event:Electron.IpcMainInvokeEvent){
-  if(quitting||!settingsWindow||settingsWindow.isDestroyed()||event.sender!==settingsWindow.webContents||event.senderFrame!==settingsWindow.webContents.mainFrame||!settingsGoalId)throw new Error("Untrusted settings sender.");
-  return settingsGoalId;
-}
-function openSettings(id:unknown){
+async function settingsContext(event:Electron.IpcMainInvokeEvent,id:unknown){
+  requireWindow(event);
   codexThreadUrl(id);
-  if(quitting||!win||active||!connected||refreshing)throw new Error("A watcher is running, or data is unavailable.");
+  if(quitting||active||!connected||refreshing)throw new Error("A watcher is running, or data is unavailable.");
   const row=goals.find(g=>g.id===id);
   if(!row||!["active","usageLimited"].includes(row.goalStatus))throw new Error("Goal is not eligible.");
-  if(settingsWindow&&!settingsWindow.isDestroyed()){settingsWindow.show();settingsWindow.focus();return;}
-  const child=new BrowserWindow({width:430,height:650,minWidth:365,minHeight:450,show:false,parent:win,modal:false,autoHideMenuBar:true,title:"Auto resume settings",icon:toolkitIcon(64,true),backgroundColor:nativeTheme.shouldUseDarkColors?"#171819":"#f9f9fa",webPreferences:{preload:join(__dirname,"preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true}});
-  settingsWindow=child;settingsGoalId=row.id;
-  child.webContents.setWindowOpenHandler(()=>({action:"deny"}));
-  child.webContents.on("will-navigate",e=>e.preventDefault());
-  child.once("ready-to-show",()=>{if(!child.isDestroyed()){child.show();child.focus();}});
-  child.on("closed",()=>{if(settingsWindow===child){settingsReader?.close();settingsWindow=null;settingsGoalId=null;}});
-  void child.loadFile(join(__dirname,"index.html"),{query:{view:"resume-settings"}}).catch(err=>{log("Settings window failed: "+describe(err));if(!child.isDestroyed())child.close();});
-}
-async function settingsContext(event:Electron.IpcMainInvokeEvent){
-  const id=requireSettings(event);
-  const row=goals.find(g=>g.id===id);
-  if(!row)throw new Error("Goal is no longer available.");
   if(settingsReader)throw new Error("Settings are already loading.");
   const rpc=new Rpc();settingsReader=rpc;
   try{
     await rpc.init();
-    const result=await rpc.call("thread/read",{threadId:id,includeTurns:false});
-    if(result?.thread?.id!==id)throw new Error("Thread metadata unavailable.");
-    const current=readCurrentModel(result.thread);
-    return {goal:row,current,state:snapshot()};
+    const result=await rpc.call("thread/read",{threadId:row.id,includeTurns:false});
+    if(result?.thread?.id!==row.id)throw new Error("Thread metadata unavailable.");
+    return {goal:row,current:readCurrentModel(result.thread)};
   }finally{await rpc.closeAndWait();if(settingsReader===rpc)settingsReader=null;}
 }
 function toolkitIcon(size: number, tile: boolean) {
@@ -250,16 +231,14 @@ else {
     ipcMain.handle("toolkit:snapshot", e => { requireWindow(e); return snapshot(); });
     ipcMain.handle("toolkit:refresh", async e => { requireWindow(e); await refresh(true); return snapshot(); });
     ipcMain.handle("toolkit:theme",(e,value:unknown)=>{requireWindow(e);return setTheme(value);});
-    ipcMain.handle("toolkit:open-settings",(e,id:unknown)=>{requireWindow(e);openSettings(id);});
     ipcMain.handle("toolkit:settings-context",settingsContext);
-    ipcMain.handle("toolkit:close-settings",e=>{requireSettings(e);settingsWindow?.close();});
     ipcMain.handle("toolkit:start",async(e,id:unknown,options:unknown)=>{
-      const expected=requireSettings(e);
-      if(id!==expected)throw new Error("Settings goal mismatch.");
+      requireWindow(e);
+      codexThreadUrl(id);
+      if(typeof id!=="string")throw new Error("Invalid goal ID.");
       const parsed=validateOptions(options,models);
       if(!parsed.model||!parsed.effort)throw new Error("Select a model and reasoning effort.");
-      const result=await start(expected,parsed);
-      settingsWindow?.close();return result;
+      return start(id,parsed);
     });
     ipcMain.handle("toolkit:stop", async e => { requireWindow(e); return stop(); });
     ipcMain.handle("toolkit:open-goal", async (e, id: unknown) => {
