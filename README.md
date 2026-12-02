@@ -7,7 +7,7 @@
 
 Codex Toolkit is an independent, open-source desktop utility for extending the Codex developer experience. The goal is to make long-running tasks easier to monitor and manage without introducing another complicated workspace.
 
-> **Project status:** Early development. The interactive UI prototype is available; the Codex integration and desktop application are not implemented yet.
+> **Project status:** Early development. The interactive UI prototype and an experimental local CLI integration are available. Live Codex compatibility has not been verified yet; the Electron application is not implemented.
 
 ## Why?
 
@@ -33,6 +33,23 @@ The toolkit will respect existing usage limits and approval policies. It is not 
 ### Beyond v0.1
 
 Session management, usage insights, notifications and additional workflow utilities may be added as separate modules. The core should remain independent of the desktop UI.
+
+## Try the CLI proof of concept
+
+Requires Node.js 22.18 or later and a current Codex CLI with Goals enabled, signed in with ChatGPT.
+
+```sh
+git clone https://github.com/j4ckcaver/codex-toolkit.git
+cd codex-toolkit
+npm run toolkit -- status
+npm run toolkit -- sessions
+npm run toolkit -- goal THREAD_ID
+npm run toolkit -- watch THREAD_ID
+```
+
+These commands do not activate goals. After validating the read-only integration, you can explicitly enable experimental auto-resume using `npm run toolkit -- watch THREAD_ID --apply`. Start before the quota resets. The watcher stays running in the terminal and stops on unexpected errors rather than forcing a resume.
+
+See [the PoC guide](docs/poc.md) for prerequisites, tests, ownership limitations and the live-validation checklist.
 
 ## Design
 
