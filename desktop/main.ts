@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, shell, clipboard, nativeTheme } from "electron";
+import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, shell, clipboard, nativeTheme, powerSaveBlocker } from "electron";
 import { join } from "node:path";
 import { Rpc } from "../src/rpc.ts";
 import { discoverGoals } from "../src/discover-goals.ts";
@@ -9,6 +9,7 @@ import { listModels, validateOptions, type ModelOption, type WatchOptions } from
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { isTheme, type Theme } from "../src/theme.ts";
 import { readCurrentModel } from "../src/current-model.ts";
+import { KeepAwake } from "../src/keep-awake.ts";
 
 type Goal = { id: string; title: string; goalStatus: string; tokensUsed: number | null };
 type UsageWindow = { usedPercent: number; windowDurationMins: number; resetsAt: number };
@@ -16,6 +17,9 @@ let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let settingsReader:Rpc|null=null;
 let theme:Theme="system";
+let keepAwake=true;
+let powerError="";
+const awake=new KeepAwake(powerSaveBlocker);
 let quitting = false;
 let finished = false;
 let refreshing = false;
@@ -42,22 +46,34 @@ function savePreference(id:string,options:WatchOptions){
   const next={...preferences,[id]:options},path=preferencePath();
   writeFileSync(path+".tmp",JSON.stringify(next,null,2),{mode:0o600});renameSync(path+".tmp",path);preferences=next;
 }
-function loadTheme(){
-  try{const value=JSON.parse(readFileSync(join(app.getPath("userData"),"appearance.json"),"utf8")).theme;if(isTheme(value))theme=value;}catch{/* System is the default. */}
+function loadAppearance(){
+  try{const value=JSON.parse(readFileSync(join(app.getPath("userData"),"appearance.json"),"utf8"));if(isTheme(value.theme))theme=value.theme;if(typeof value.keepAwake==="boolean")keepAwake=value.keepAwake;}catch{/* System and Keep Awake on are defaults. */}
   nativeTheme.themeSource=theme;
+}
+function saveAppearance(nextTheme:Theme,nextAwake:boolean){
+  const path=join(app.getPath("userData"),"appearance.json");
+  writeFileSync(path+".tmp",JSON.stringify({theme:nextTheme,keepAwake:nextAwake}),{mode:0o600});renameSync(path+".tmp",path);
 }
 function setTheme(value:unknown){
   if(!isTheme(value))throw new Error("Invalid theme.");
-  const path=join(app.getPath("userData"),"appearance.json");
-  writeFileSync(path+".tmp",JSON.stringify({theme:value}),{mode:0o600});renameSync(path+".tmp",path);
+  saveAppearance(value,keepAwake);
   theme=value;nativeTheme.themeSource=value;syncWindowTheme();publish();return snapshot();
+}
+function syncAwake(enabled:boolean){
+  try{awake.set(enabled);powerError="";}
+  catch(err){powerError=describe(err);}
+}
+function setKeepAwake(value:unknown){
+  if(typeof value!=="boolean")throw new Error("Invalid Keep Awake setting.");
+  saveAppearance(theme,value);keepAwake=value;
+  syncAwake(value);publish();return snapshot();
 }
 function syncWindowTheme(){
   const color=nativeTheme.shouldUseDarkColors?"#171819":"#f9f9fa";
   if(win&&!win.isDestroyed())win.setBackgroundColor(color);
 }
 function snapshot() {
-  return { connected, refreshing, error, scanCount, goals, usage, checkedAt, activity, models, modelError, preferences, theme,
+  return { connected, refreshing, error, scanCount, goals, usage, checkedAt, activity, models, modelError, preferences, theme, keepAwake, awakeActive:awake.active, powerError,
     watcher: active ? { id: active.id, message: active.message, options:active.options } : null };
 }
 function publish() {
@@ -225,12 +241,13 @@ else {
     quitting = true;
     if (timer) clearInterval(timer);
     reading?.close();settingsReader?.close();
-    void (async () => { try { await stop(); await refreshTask; } finally { finished = true; app.quit(); } })();
+    void (async () => { try { await stop(); await refreshTask; } finally { syncAwake(false); finished = true; app.quit(); } })();
   });
   void app.whenReady().then(() => {
     ipcMain.handle("toolkit:snapshot", e => { requireWindow(e); return snapshot(); });
     ipcMain.handle("toolkit:refresh", async e => { requireWindow(e); await refresh(true); return snapshot(); });
     ipcMain.handle("toolkit:theme",(e,value:unknown)=>{requireWindow(e);return setTheme(value);});
+    ipcMain.handle("toolkit:keep-awake",(e,value:unknown)=>{requireWindow(e);return setKeepAwake(value);});
     ipcMain.handle("toolkit:settings-context",settingsContext);
     ipcMain.handle("toolkit:start",async(e,id:unknown,options:unknown)=>{
       requireWindow(e);
@@ -249,7 +266,7 @@ else {
       requireWindow(e); clipboard.writeText(knownThreadUrl(id));
     });
     ipcMain.handle("toolkit:quit", e => { requireWindow(e); app.quit(); });
-    loadPreferences();loadTheme();nativeTheme.on("updated",syncWindowTheme);
+    loadPreferences();loadAppearance();syncAwake(keepAwake);nativeTheme.on("updated",syncWindowTheme);
     createWindow();
     tray = new Tray(toolkitIcon(20, false));
     tray.setToolTip("Codex Toolkit");
@@ -262,5 +279,5 @@ else {
     tray.on("click", showWindow);
     void refresh(true);
     timer = setInterval(() => { void refresh(false); }, 60000);
-  }).catch(err => { dialog.showErrorBox("Codex Toolkit", describe(err)); finished = true; app.quit(); });
+  }).catch(err => { syncAwake(false);dialog.showErrorBox("Codex Toolkit", describe(err)); finished = true; app.quit(); });
 }

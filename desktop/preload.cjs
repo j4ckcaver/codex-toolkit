@@ -3,6 +3,7 @@ contextBridge.exposeInMainWorld("toolkit", {
   snapshot: () => ipcRenderer.invoke("toolkit:snapshot"),
   refresh: () => ipcRenderer.invoke("toolkit:refresh"),
   setTheme: (theme) => ipcRenderer.invoke("toolkit:theme",theme),
+  setKeepAwake: (enabled) => ipcRenderer.invoke("toolkit:keep-awake",enabled),
   settingsContext: (id) => ipcRenderer.invoke("toolkit:settings-context",id),
   start: (id, options) => ipcRenderer.invoke("toolkit:start", id, options),
   stop: () => ipcRenderer.invoke("toolkit:stop"),

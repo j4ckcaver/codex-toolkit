@@ -10,16 +10,16 @@ type Goal = { id: string; title: string; goalStatus: string; tokensUsed: number 
 type Usage = { usedPercent: number; windowDurationMins: number; resetsAt: number };
 type Snapshot = { connected: boolean; refreshing: boolean; error: string; scanCount: number; goals: Goal[];
   usage: Usage[]; checkedAt: number | null; activity: { time: number; message: string }[];
-  models:ModelOption[]; modelError:string; preferences:Record<string,WatchOptions>;theme:Theme;
+  models:ModelOption[]; modelError:string; preferences:Record<string,WatchOptions>;theme:Theme;keepAwake:boolean;awakeActive:boolean;powerError:string;
   watcher: { id: string; message: string; options:WatchOptions } | null };
 declare global { interface Window { toolkit: {
   snapshot(): Promise<Snapshot>; refresh(): Promise<Snapshot>; start(id: string,options:WatchOptions): Promise<Snapshot>; stop(): Promise<Snapshot>;
-  setTheme(theme:Theme):Promise<Snapshot>;settingsContext(id:string):Promise<{goal:Goal;current:CurrentModel}>;
+  setTheme(theme:Theme):Promise<Snapshot>;setKeepAwake(enabled:boolean):Promise<Snapshot>;settingsContext(id:string):Promise<{goal:Goal;current:CurrentModel}>;
   openGoal(id: string): Promise<void>; copyGoalLink(id: string): Promise<void>; quit(): Promise<void>;
   onConfirm(cb: (kind: "stop" | "quit") => void): () => void;
   subscribe(cb: (s: Snapshot) => void): () => void;
 } } }
-const initial: Snapshot = { connected:false, refreshing:true, error:"",scanCount:0,goals:[],usage:[],checkedAt:null,activity:[],models:[],modelError:"",preferences:{},theme:"system",watcher:null };
+const initial: Snapshot = { connected:false, refreshing:true, error:"",scanCount:0,goals:[],usage:[],checkedAt:null,activity:[],models:[],modelError:"",preferences:{},theme:"system",keepAwake:true,awakeActive:false,powerError:"",watcher:null };
 const names: Record<string,string> = { active:"Active", usageLimited:"Usage limited", blocked:"Blocked", paused:"Paused", budgetLimited:"Budget limited", complete:"Completed" };
 const fmt = new Intl.NumberFormat(undefined, { notation:"compact", maximumFractionDigits:1 });
 const time = (ms: number) => new Date(ms).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
@@ -74,7 +74,17 @@ function ConfirmDialog({value,state,current,pending=false,error="",onCancel,onCo
     <div className="dialog-actions"><button ref={cancel} className="secondary-button" disabled={pending} onClick={onCancel}>Cancel</button><button className={"primary-button "+(!start?"danger-button":"")} disabled={pending||(start&&!valid)} onClick={()=>onConfirm(options)}>{start?"Enable auto resume":value.kind==="quit"?"Quit":"Stop monitoring"}</button></div>
   </dialog>;
 }
+function SettingsPage({state,busy,onTheme,onAwake}:{state:Snapshot;busy:boolean;onTheme:(theme:Theme)=>void;onAwake:(enabled:boolean)=>void}){
+  return <div className="settings-page">
+    <section><h2>Appearance</h2><div className="settings-row"><div><strong>Theme</strong><p className="muted">Match your system or choose a theme.</p></div><select className="theme-select" aria-label="Theme" value={state.theme} disabled={busy} onChange={e=>onTheme(e.target.value as Theme)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></div></section>
+    <section><h2>Power</h2><div className="settings-row"><div><strong>Keep awake</strong><p className="muted">Prevent automatic system sleep while Toolkit is running, including in the tray. Your display can still turn off.</p></div><button role="switch" className={"switch "+(state.keepAwake?"on":"")} aria-label="Keep awake" aria-checked={state.keepAwake} disabled={busy} onClick={()=>onAwake(!state.keepAwake)}><span/></button></div>
+    <p className={"power-status "+(state.powerError?"error":"muted")} role="status"><span className={"dot "+(state.powerError?"red":state.awakeActive?"green":"")}/>{state.powerError?"Sleep prevention error: "+state.powerError:state.awakeActive?"Sleep prevention active":state.keepAwake?"Sleep prevention not active":"Normal system power settings"}</p>
+    <p className="muted settings-note">Does not prevent manual sleep, shutdown or lid-close policies. May increase battery use. Quit Toolkit to release sleep prevention.</p>
+    {state.powerError&&<button className="secondary-button" disabled={busy} onClick={()=>onAwake(state.keepAwake)}>Retry</button>}</section>
+  </div>;
+}
 function App() {
+  const [page,setPage]=useState<"home"|"settings">("home");
   const [s,setS]=useState(initial),[now,setNow]=useState(Date.now()),[busy,setBusy]=useState(false),[actionError,setActionError]=useState(""),[showActivity,setShowActivity]=useState(false);
   const [confirmation,setConfirmation]=useState<Confirmation|null>(null),[notice,setNotice]=useState(""),[failedLink,setFailedLink]=useState<string|null>(null);
   useEffect(()=>{
@@ -117,7 +127,8 @@ function App() {
   }
   const sorted=[...s.goals].sort((a,b)=>Number(b.goalStatus==="usageLimited")-Number(a.goalStatus==="usageLimited"));
   return <main className="app">
-    <header><div className="brand"><img className="mark" src="./logo.svg" alt="" width="36" height="36"/><div><h1>Codex Toolkit</h1><div className="connection"><span className={"dot "+(s.connected?"green":"")}/>{s.connected?"Connected":s.refreshing?"Connecting":"Disconnected"}</div></div></div><div className="header-actions"><select className="theme-select" aria-label="Appearance" title="Appearance" value={s.theme} onChange={e=>void act(()=>window.toolkit.setTheme(e.target.value as Theme))}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select><button className="icon-button" title="Refresh all goals" aria-label="Refresh all goals" disabled={s.refreshing||busy} onClick={()=>void act(()=>window.toolkit.refresh())}><span className={s.refreshing?"spin":""}><Icon kind="refresh"/></span></button></div></header>
+    <header><div className="brand"><img className="mark" src="./logo.svg" alt="" width="36" height="36"/><div><h1>Codex Toolkit</h1><div className="connection"><span className={"dot "+(s.connected?"green":"")}/>{s.connected?"Connected":s.refreshing?"Connecting":"Disconnected"}</div></div></div><div className="header-actions"><button className="icon-button" title="Refresh all goals" aria-label="Refresh all goals" hidden={page==="settings"} disabled={s.refreshing||busy} onClick={()=>void act(()=>window.toolkit.refresh())}><span className={s.refreshing?"spin":""}><Icon kind="refresh"/></span></button><button className="icon-button" title={page==="home"?"Settings":"Back to home"} aria-label={page==="home"?"Settings":"Back to home"} onClick={()=>{setPage(p=>p==="home"?"settings":"home");setActionError("");}}>{page==="home"?<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1-.2a2 2 0 0 1 1.2-1.1l.3-.1v-3.2l-.3-.1a2 2 0 0 1-1.2-1.1l-.1-.2a2 2 0 0 1 .1-1.6l.1-.3-2.3-2.3-.3.1a2 2 0 0 1-1.6.1l-.2-.1a2 2 0 0 1-1.1-1.2l-.1-.3h-3.2l-.1.3a2 2 0 0 1-1.1 1.2l-.2.1a2 2 0 0 1-1.6-.1l-.3-.1L5.2 7.1l.1.3a2 2 0 0 1 .1 1.6l-.1.2a2 2 0 0 1-1.2 1.1l-.3.1v3.2l.3.1a2 2 0 0 1 1.2 1.1l.1.2a2 2 0 0 1-.1 1.6l-.1.3 2.3 2.3.3-.1a2 2 0 0 1 1.6-.1l.2.1a2 2 0 0 1 1.1 1.2l.1.3H14l.1-.3a2 2 0 0 1 1.1-1.2l.2-.1a2 2 0 0 1 1.6.1l.3.1 2.3-2.3-.1-.3a2 2 0 0 1-.1-1.6Z"/></svg>:<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg>}</button></div></header>
+    {page==="settings"?<><h1 className="page-title">Settings</h1><SettingsPage state={s} busy={busy} onTheme={value=>void act(()=>window.toolkit.setTheme(value))} onAwake={value=>void act(()=>window.toolkit.setKeepAwake(value))}/>{actionError&&<p role="alert" className="error">{actionError}</p>}</>:<>
     <section className="usage"><div className="section-head"><h2>Usage</h2><span>{s.checkedAt?"Updated "+time(s.checkedAt):"Waiting for data"}</span></div>
       {s.usage.length===0?<p className="muted">No usage data yet.</p>:s.usage.map((u,i)=>{const remaining=remainingPercent(u.usedPercent),exhausted=remaining===0;return <div className={"usage-row"+(exhausted?" exhausted":"")} key={i}>
         <div className="line"><span>{u.windowDurationMins===300?"5-hour limit":u.windowDurationMins===10080?"Weekly limit":u.windowDurationMins+" min limit"}</span><strong>{remaining}% left</strong></div>
@@ -139,8 +150,9 @@ function App() {
     <section className="activity"><button className="activity-head" onClick={()=>setShowActivity(!showActivity)} aria-expanded={showActivity}><h2>Activity</h2><span className={showActivity?"rotate":""}><Icon kind="chevron"/></span></button>
       {showActivity?<div className="log">{s.activity.length?s.activity.map((a,i)=><div className="log-row" key={a.time+"-"+i}><time>{time(a.time)}</time><span>{a.message}</span></div>):<p className="muted">No activity yet.</p>}</div>:<p className="sub last">{s.activity[0]?.message??"No activity yet."}</p>}
     </section>
+    </>}
     {confirmation&&<ConfirmDialog key={confirmation.kind==="start"?confirmation.goal.id:confirmation.kind} value={confirmation} state={s} current={confirmation.kind==="start"?confirmation.current:undefined} pending={busy} error={confirmation.kind==="start"?settingsError:""} onCancel={()=>{if(!busy)setConfirmation(null);}} onConfirm={confirmAction}/>}
-    <footer><span><span className="dot"/>Local utility · v0.1.0</span><span>Close to tray</span></footer>
+    <footer><span><span className="dot"/>Local utility · v0.1.0</span><span title={s.awakeActive?"System sleep prevention active":"System sleep prevention inactive"}>{s.awakeActive?"Keep awake · ":""}Close to tray</span></footer>
   </main>;
 }
 createRoot(document.getElementById("root")!).render(<App/>);

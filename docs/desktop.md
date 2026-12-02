@@ -20,6 +20,10 @@ Choose a model and supported reasoning effort from the live catalog, or keep the
 
 ## Appearance and settings window
 
-System is the default theme. The header's appearance selector can override it with Light or Dark and stores the choice locally. Auto resume settings opens as a custom modal inside the main window. The selected goal's persisted model and reasoning effort are read using thread/read without loading or activating it; saved scheduling settings are reused, but the model selection defaults to the actual current thread settings. If metadata or catalog entries are missing, choose an available model and reasoning effort explicitly. Cancel or Escape dismisses the modal without enabling monitoring. Stop/quit confirmations also remain in the main window.
+System is the default theme. The Settings page (gear button) can override it with Light or Dark and stores the choice locally. Auto resume settings opens as a custom modal inside the main window. The selected goal's persisted model and reasoning effort are read using thread/read without loading or activating it; saved scheduling settings are reused, but the model selection defaults to the actual current thread settings. If metadata or catalog entries are missing, choose an available model and reasoning effort explicitly. Cancel or Escape dismisses the modal without enabling monitoring. Stop/quit confirmations also remain in the main window.
 
 Usage indicators show remaining allowance (100 minus the API's usedPercent), with a red exhausted state. The weekly automation cap is still expressed as the percentage consumed, not the remaining percentage.
+
+## Keep awake
+
+Enabled by default; change it under Settings → Power. Electron's main process acquires one prevent-app-suspension power blocker while enabled, including when the window is hidden in the system tray, and releases it on disable or normal quit. This does not request display wakefulness or modify permanent power settings. The display follows the OS timeout. The setting persists locally alongside appearance. It cannot prevent manual sleep, shutdown, reboot, battery exhaustion, or lid-close policies. Check the actual OS behavior on the target device; the indicator reports Electron's blocker state, not a guarantee that the machine is awake.
