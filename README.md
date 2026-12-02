@@ -7,7 +7,7 @@
 
 Codex Toolkit is an independent, open-source desktop utility for extending the Codex developer experience. The goal is to make long-running tasks easier to monitor and manage without introducing another complicated workspace.
 
-> **Project status:** Early development. The interactive UI prototype and an experimental local CLI integration are available. Live Codex compatibility has not been verified yet; the Electron application is not implemented.
+> **Project status:** Early development. A desktop development build and experimental CLI are available. Windows usage reads, goal discovery and the waiting state have been manually verified; actual resume and Electron runtime are not yet verified.
 
 ## Why?
 
@@ -19,8 +19,8 @@ The toolkit will respect existing usage limits and approval policies. It is not 
 
 ### v0.1 — Auto Resume
 
-- [ ] Discover local Codex sessions and their goal state.
-- [ ] Show available usage windows and reset times.
+- [x] Discover local Codex sessions and their goal state (Windows CLI verified).
+- [x] Read available usage windows and reset times (Windows CLI verified).
 - [ ] Opt in to monitoring individual goals.
 - [ ] Resume the original session only after a confirmed quota reset.
 - [ ] Repeat when another usage limit is reached.
@@ -33,6 +33,17 @@ The toolkit will respect existing usage limits and approval policies. It is not 
 ### Beyond v0.1
 
 Session management, usage insights, notifications and additional workflow utilities may be added as separate modules. The core should remain independent of the desktop UI.
+
+## Try the desktop app
+
+```sh
+git clone https://github.com/j4ckcaver/codex-toolkit.git
+cd codex-toolkit
+npm install
+npm run desktop
+```
+
+The app opens read-only. A native confirmation is required to monitor a goal. Do not enable a desktop watcher while an older CLI watcher is running. Closing the window hides it in the tray; quitting stops monitoring. See [desktop development](docs/desktop.md) for limitations.
 
 ## Try the CLI proof of concept
 
@@ -67,7 +78,7 @@ cd codex-toolkit
 
 ## Proposed architecture
 
-- **Desktop:** Electron, React, TypeScript and Vite.
+- **Desktop:** Electron, React, TypeScript and esbuild.
 - **Core:** A UI-independent Node.js/TypeScript service.
 - **Integration:** The official Codex App Server protocol, with version-aware capability detection.
 - **Storage:** Local preferences and bounded activity logs; no hosted database.

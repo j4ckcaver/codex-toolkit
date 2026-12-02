@@ -9,8 +9,10 @@ export class Rpc {
   private nextId = 0;
   private failed: Error | null = null;
   private closing = false;
+  private closed: Promise<void>;
   constructor(binary = resolveCodexBinary()) {
     this.child = spawn(binary, ["app-server"], { stdio: "pipe", windowsHide: true });
+    this.closed = new Promise(resolve => this.child.once("close", () => resolve()));
     // Never echo server stderr or raw notifications (may contain private conversation data).
     this.child.stderr.resume();
     this.child.on("error", err => this.fail(new Error("Cannot launch Codex: " + err.message)));
@@ -56,6 +58,7 @@ export class Rpc {
       this.child.stdin.write(JSON.stringify({ id, method, ...(params === undefined ? {} : { params }) }) + "\n");
     });
   }
+  async closeAndWait() { this.close(); await this.closed; }
   close() {
     if (this.closing) return;
     this.closing = true;

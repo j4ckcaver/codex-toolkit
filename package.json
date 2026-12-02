@@ -9,6 +9,17 @@
   },
   "scripts": {
     "toolkit": "node src/cli.ts",
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.ts",
+    "build:desktop": "node scripts/build-desktop.mjs",
+    "desktop": "npm run build:desktop && electron ."
+  },
+  "main": "dist/desktop/main.cjs",
+  "dependencies": {
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0"
+  },
+  "devDependencies": {
+    "electron": "^45.6.0",
+    "esbuild": "^0.25.0"
   }
 }

@@ -1,0 +1,15 @@
+# Desktop development
+
+Requires Node.js 22.18+ and a compatible local Codex executable.
+
+```sh
+npm install
+npm run desktop
+npm test
+```
+
+The app opens a compact window and reads real Codex usage and persisted goals. On launch and manual refresh it scans all sessions; every minute it refreshes usage and the known goals. The app starts read-only. Use the switch and confirm the native dialog to opt in to live monitoring for one goal. Closing the window hides it to the tray; Quit stops monitoring and closes its server. Stopping can interrupt a turn started by the toolkit.
+
+**Do not enable monitoring in the desktop app while any older CLI watcher is running.** Current versions of the CLI and Electron share an exclusive lock at ~/.codex-toolkit/live-watch.lock, but older versions do not use it. If a crash leaves a stale lock, first verify all Toolkit watchers and their app-server children have exited, then manually remove that file. Never remove a live lock.
+
+The desktop app uses React, Electron and esbuild rather than a separate Vite dev server. The main process owns local RPC processes; the renderer uses a restricted preload bridge. No external pages or remote assets. No installation package, auto-start, persistent monitoring, or automatic retry of unknown errors yet. Windows data reads and the CLI waiting state were manually verified; Electron launch and actual goal execution after reset still need live testing. macOS executable discovery may require CODEX_BIN or PATH.
